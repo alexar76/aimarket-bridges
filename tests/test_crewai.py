@@ -673,6 +673,16 @@ def test_crewais_own_default_would_have_sold_the_same_draw_twice(catalog):
     assert second.result == first.result
 
 
+def _checkpoint_warns(caught: list[warnings.WarningMessage]) -> list[warnings.WarningMessage]:
+    """crewai's SerializableCallable warning text has drifted across releases.
+
+    1.15.8 said "cannot be serialized and will prevent checkpointing"; 1.15.37 says
+    "cannot be saved in a checkpoint … Use a module-level named function". Match either.
+    """
+    needles = ("cannot be serialized", "cannot be saved in a checkpoint")
+    return [w for w in caught if any(n in str(w.message) for n in needles)]
+
+
 def test_the_default_cache_function_is_serialisable(catalog):
     # A lambda would behave identically but make crewai warn that the tool can no longer be
     # checkpointed — its cache_function field is a SerializableCallable, which rejects
@@ -682,7 +692,8 @@ def test_the_default_cache_function_is_serialisable(catalog):
         warnings.simplefilter("always")
         tool, _ = build(cap)
 
-    assert [str(w.message) for w in caught if "cannot be serialized" in str(w.message)] == []
+    assert tool.cache_function is never_cache
+    assert _checkpoint_warns(caught) == []
 
     # and the other half of the claim, so "must be a module-level named function" stays a
     # measured statement rather than folklore
@@ -692,7 +703,7 @@ def test_the_default_cache_function_is_serialisable(catalog):
             cap, tool.client, cache_function=lambda _a=None, _r=None: False
         )
 
-    assert [w for w in caught if "cannot be serialized" in str(w.message)]
+    assert _checkpoint_warns(caught)
 
 
 def always_cache(_arguments: Any = None, _result: Any = None) -> bool:

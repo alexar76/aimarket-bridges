@@ -55,8 +55,8 @@ dependencies = [
 # the lower bounds are the majors those belong to, and the upper bounds stop a major that
 # changes how a tool declares its arguments — which is precisely what each adapter is written
 # against.
-langchain = ["langchain-core>=1.0,<2"]
-langgraph = ["langchain-core>=1.0,<2", "langgraph>=1.0,<2"]
+langchain = ["langchain-core>=1.5.2,<2"]
+langgraph = ["langchain-core>=1.5.2,<2", "langgraph>=1.2.14,<2"]
 crewai = ["crewai>=1.0,<2"]
 autogen = ["autogen-core>=0.7,<1", "autogen-agentchat>=0.7,<1"]
 # `agent-framework-core`, not the `agent-framework` umbrella: the adapter uses FunctionTool and

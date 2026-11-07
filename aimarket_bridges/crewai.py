@@ -102,8 +102,9 @@ def never_cache(_arguments: Any = None, _result: Any = None) -> bool:
     An operator who *knows* a specific capability is deterministic can pass their own
     ``cache_function`` to :func:`aimarket_tools`. It must be a **module-level named
     function**: the field is typed ``SerializableCallable``, and crewai emits a UserWarning
-    ("cannot be serialized and will prevent checkpointing") for a lambda or closure. That is
-    also why this is a module-level function and not the obvious one-line lambda.
+    for a lambda or closure (wording varies by release — "cannot be serialized…" /
+    "cannot be saved in a checkpoint…"). That is also why this is a module-level function
+    and not the obvious one-line lambda.
     """
     return False
 
