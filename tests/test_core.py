@@ -9,6 +9,7 @@ being federated so their receipts are signed by somebody other than the hub.
 No test here touches the network. The catalogue comes from the fixture and the hub from a stub.
 """
 
+from urllib.parse import urlparse
 from __future__ import annotations
 
 import json
@@ -1097,7 +1098,11 @@ class TestTheFreeTrialAndPaymentRequired:
         # The visitor id appears when the trial is what ran out. On a plain payment_required
         # with no sandbox block the hub never counted an allowance, and the message says so
         # rather than naming an id that had nothing to do with it.
-        assert "https://hub.test" in caplog.text
+        assert any(
+            urlparse(tok.rstrip(".,:;")).netloc == "hub.test"
+            for tok in caplog.text.split()
+            if "://" in tok
+        ), caplog.text
         assert "trial allowance was not counted" in caplog.text, caplog.text
 
 
