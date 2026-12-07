@@ -9,12 +9,12 @@ being federated so their receipts are signed by somebody other than the hub.
 No test here touches the network. The catalogue comes from the fixture and the hub from a stub.
 """
 
-from urllib.parse import urlparse
 from __future__ import annotations
 
 import json
 import pathlib
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 import pytest
