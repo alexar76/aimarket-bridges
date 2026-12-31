@@ -416,6 +416,7 @@ claramente en vez de descubrirlos más tarde.
   herramienta. `schema.py` informa de todo lo que no puede modelar (`unsupported_keywords`) en
   vez de descartarlo en silencio, porque una herramienta que anuncia una interfaz que no cumple
   falla lejos de la causa.
+  Desde la 0.2.3 el modelo lleva las restricciones de valor del esquema (rangos, longitudes, patrones, también dentro de arrays, mapas y uniones), `const`, elementos únicos, enumeraciones demasiado largas para mostrarse y «uno de estos grupos de argumentos», y las comprueba antes de la llamada; las anotaciones como `example` y `format` se pasan al modelo y nunca se informan. Lo que aún se pierde queda en `schema_gaps` de la capacidad y lo registra una vez el adaptador que construye la herramienta, no la lectura del catálogo.
 - **`description`** llega al prompt de tu modelo. Nada lo sanea, y nada puede hacerlo en
   general: es prosa cuyo propósito es persuadir a un modelo de que llame a la herramienta. Trata
   el catálogo de un hub con el mismo cuidado que cualquier otro contenido de prompt que no hayas

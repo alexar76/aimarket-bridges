@@ -362,13 +362,12 @@ def tool_for_capability(
     schema = _args_schema_for(capability)
 
     if capability.schema_gaps:
-        # Only reachable if a future capability uses something `unsupported_keywords` flags.
-        # Worth saying even here, where the schema passes through untouched: langchain will
-        # forward the keyword to the model, but the provider is free to ignore what it does
-        # not understand, so the model may still be shown a looser contract than the real one.
-        logger.warning(
-            "%s: input schema uses %s; it is forwarded verbatim, but a model provider that "
-            "does not implement the keyword will treat the arguments as looser than they are",
+        # Nothing is lost here: the hub's schema goes to the model as it is, these keywords
+        # included. What a provider does with a keyword it does not implement is the same for
+        # every tool of every source, so this is a note for whoever debugs a refused call, not a
+        # warning on each build (it was one until 0.2.3).
+        logger.debug(
+            "%s: input schema uses %s; forwarded verbatim to the model",
             capability.capability_id, ", ".join(capability.schema_gaps),
         )
 

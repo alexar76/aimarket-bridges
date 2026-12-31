@@ -791,7 +791,8 @@ def test_a_oneof_argument_is_advertised_as_a_real_union_not_an_empty_object(cata
         b for b in advertised["properties"]["source_points"]["anyOf"]
         if b.get("type") == "array"
     )["items"]["anyOf"]
-    assert {"type": "array", "items": {"type": "number"}} in point
+    # With the manifest's maxItems: a point has at most 64 coordinates.
+    assert {"type": "array", "items": {"type": "number"}, "maxItems": 64} in point
     assert {"type": "number"} in point
     # enums survive as enums, so the model is not left guessing at "exact" vs "sinkhorn".
     # They sit inside the optional field's own anyOf, because an optional property is `T|None`.

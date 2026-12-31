@@ -203,7 +203,9 @@ def test_schema_of_a_real_capability_is_exact(by_id):
     # attached, so the model may omit it; `_payload` then drops nothing because pydantic
     # fills in 32.
     num_bytes = params["properties"]["num_bytes"]
-    assert num_bytes["anyOf"] == [{"type": "integer"}, {"type": "null"}]
+    # With the manifest's own bounds: until 0.2.3 the model was shown a bare integer, and a
+    # request for 65 bytes went to the capability to be refused there, on a call already billed.
+    assert num_bytes["anyOf"] == [{"type": "integer", "minimum": 1, "maximum": 64}, {"type": "null"}]
     assert num_bytes["default"] == 32
     assert "Length of the derived uniform" in num_bytes["description"]
 
@@ -267,15 +269,18 @@ def test_kantor_polymorphic_points_reach_the_model_as_a_union(by_id):
     # The property itself is optional, hence the outer null branch; the inner list is the
     # interesting part.
     array = next(b for b in points["anyOf"] if b.get("type") == "array")
+    # The branch keeps the manifest's maxItems (a point has at most 64 coordinates).
     assert array["items"]["anyOf"] == [
-        {"items": {"type": "number"}, "type": "array"},
+        {"items": {"type": "number"}, "maxItems": 64, "type": "array"},
         {"type": "number"},
     ]
     # The 2-D `cost` matrix is not flattened either.
     cost = by_id["kantor.transport@v1"]
     matrix = next(b for b in tool.schema["parameters"]["properties"]["cost"]["anyOf"]
                   if b.get("type") == "array")
-    assert matrix["items"] == {"items": {"type": "number"}, "type": "array"}
+    # And it keeps both bounds of the manifest: at most 64 rows of at most 64 numbers.
+    assert matrix["items"] == {"items": {"type": "number"}, "maxItems": 64, "type": "array"}
+    assert matrix["maxItems"] == 64
     assert set(tool.schema["parameters"]["required"]) == {"a", "b"}
     assert cost.capability_id == "kantor.transport@v1"
 
@@ -1196,8 +1201,9 @@ def test_the_polymorphic_schema_reaches_the_model_client_intact(by_id):
     (offered,) = client.tool_schemas
     array = next(b for b in offered[0]["parameters"]["properties"]["source_points"]["anyOf"]
                  if b.get("type") == "array")
+    # The branch keeps the manifest's maxItems (a point has at most 64 coordinates).
     assert array["items"]["anyOf"] == [
-        {"items": {"type": "number"}, "type": "array"},
+        {"items": {"type": "number"}, "maxItems": 64, "type": "array"},
         {"type": "number"},
     ]
     # Both branches in one argument, forwarded unchanged: the union is real, not decoration.

@@ -222,13 +222,12 @@ def _record_to_capability(raw: dict[str, Any], taken: set[str]) -> Capability | 
         )
         return None
 
+    # Recorded, not announced. This runs over every entry of the manifest, also the ones the
+    # caller's `intent` leaves out, and whether anything is lost depends on the adapter: langchain
+    # and agent-framework hand the hub's schema to the model as it is. Until 0.2.3 each entry with
+    # a gap was a WARNING here, 28 lines before the first result of the README's own example. The
+    # adapter that builds a tool from the capability says what that tool loses, once.
     gaps = tuple(unsupported_keywords(input_schema))
-    if gaps:
-        logger.warning(
-            "%s: argument schema uses %s, which is not modelled — the tool's declared "
-            "arguments are looser than the capability actually accepts",
-            capability_id, ", ".join(gaps),
-        )
 
     try:
         raw_price = raw.get("price_per_call_usd", 0.0)

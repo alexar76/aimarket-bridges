@@ -18,6 +18,7 @@ from urllib.parse import urlparse
 
 import httpx
 import pytest
+from pydantic import ValidationError
 
 from aimarket_bridges.catalog import (
     Capability,
@@ -855,10 +856,16 @@ class TestPeerAuthoredTextAndSizeLimits:
         from aimarket_bridges.schema import MAX_ENUM_MEMBERS
 
         spec = {"type": "string", "enum": [f"v{i}" for i in range(MAX_ENUM_MEMBERS + 1)]}
-        assert python_type_for(spec) is str, "must fall back to the member type"
-        assert unsupported_keywords({"type": "object", "properties": {"p": spec}}), (
-            "the dropped value list must be reported, not silently lost"
-        )
+        schema = {"type": "object", "properties": {"p": spec}, "required": ["p"]}
+        model = model_from_schema(schema, name="huge")
+        shown = model.model_json_schema()["properties"]["p"]
+        assert shown["type"] == "string" and "enum" not in shown, "the list must not reach the model"
+        assert f"One of {MAX_ENUM_MEMBERS + 1} allowed values" in shown["description"]
+        # Not shown is not the same as not checked: a wrong value is refused before the call.
+        assert model(p="v3").p == "v3"
+        with pytest.raises(ValidationError, match="is not one of the 65 values"):
+            model(p="nope")
+        assert unsupported_keywords(schema) == [], "enforced here, so nothing is lost"
 
     def test_a_small_enum_is_still_a_literal(self):
         """The fallback must not cost the 12 live enums their value list."""
@@ -1186,3 +1193,193 @@ def test_a_rejected_scheme_does_not_log_the_credentials():
     joined = " ".join(records)
     assert "s3cr3t" not in joined, f"credentials logged: {joined}"
     assert "ftp" in joined, "the warning should still say what was rejected"
+
+
+GAP_SHAPES = json.loads((pathlib.Path(__file__).parent / "live_gap_shapes.json").read_text(encoding="utf-8"))["tools"]
+
+
+def _args(properties: dict[str, Any], **root: Any) -> dict[str, Any]:
+    return {"type": "object", "properties": properties, **root}
+
+
+class TestWhatAModelCarries:
+    """A model built from a schema declares, and enforces, what the capability declares.
+
+    Until 0.2.3 the reporter was wrong in both directions. On 30 December 2026 the README's
+    own example printed 28 warnings before its result, most of them about ``example`` and
+    ``format``, which restrict nothing. And ``minimum``, ``pattern``, the items of an array and
+    the values of a map were dropped without a word: listed as understood, never modelled.
+    """
+
+    def test_of_the_live_shapes_that_were_announced_only_a_non_object_input_is_still_lost(self):
+        left = {t["capability_id"]: gaps for t in GAP_SHAPES if (gaps := unsupported_keywords(t["input_schema"]))}
+        assert left == {"storage": [".:type=string"]}, left
+        assert sum(1 for t in GAP_SHAPES if t["reported_before"]) == 28
+
+    @pytest.mark.parametrize("tool", GAP_SHAPES, ids=[t["capability_id"] for t in GAP_SHAPES])
+    def test_every_one_of_them_builds_and_shows_a_schema(self, tool):
+        shown = model_from_schema(tool["input_schema"], name=tool["capability_id"]).model_json_schema()
+        assert shown.get("type") == "object"
+
+    @pytest.mark.parametrize("keyword_", ["example", "examples", "format", "title", "$comment", "deprecated", "x-order"])
+    def test_an_annotation_is_not_a_gap(self, keyword_):
+        assert unsupported_keywords(_args({"p": {"type": "string", keyword_: "x"}})) == []
+        assert unsupported_keywords({**_args({"p": {"type": "string"}}), keyword_: "x"}) == []
+
+    def test_annotations_reach_the_model(self):
+        model = model_from_schema(_args({"ident": {"type": "string", "example": "UAL1", "format": "flight"}}))
+        shown = model.model_json_schema()["properties"]["ident"]
+        assert shown["example"] == "UAL1" and shown["format"] == "flight"
+
+    def test_what_is_still_lost_is_still_reported(self):
+        for keyword_ in ("allOf", "$ref", "not", "if", "patternProperties", "dependentRequired"):
+            assert unsupported_keywords(_args({"p": {"type": "string"}}, **{keyword_: {}})) == [f".:{keyword_}"]
+        assert unsupported_keywords({"type": "string", "format": "binary"}) == [".:type=string"]
+        # Named properties AND typed extra keys: a model sends its named fields only.
+        both = _args({"p": {"type": "object", "properties": {"a": {"type": "string"}},
+                            "additionalProperties": {"type": "integer"}}})
+        assert unsupported_keywords(both) == ["p:additionalProperties"]
+
+    def test_number_and_text_constraints_are_shown_and_enforced(self):
+        model = model_from_schema(_args({
+            "lat": {"type": "number", "minimum": -90, "maximum": 90},
+            "n": {"type": "integer", "exclusiveMinimum": 0, "multipleOf": 5},
+            "code": {"type": "string", "minLength": 2, "maxLength": 3, "pattern": "^[A-Z]+$"},
+        }, required=["lat"]))
+        shown = model.model_json_schema()["properties"]
+        assert (shown["lat"]["minimum"], shown["lat"]["maximum"]) == (-90, 90)
+        optional = {k: v for branch in shown["n"]["anyOf"] for k, v in branch.items()}
+        assert optional["exclusiveMinimum"] == 0 and optional["multipleOf"] == 5
+        text = {k: v for branch in shown["code"]["anyOf"] for k, v in branch.items()}
+        assert (text["minLength"], text["maxLength"], text["pattern"]) == (2, 3, "^[A-Z]+$")
+        assert model(lat=52.5, n=10, code="DE").n == 10
+        for bad in ({"lat": 91}, {"lat": 1, "n": 0}, {"lat": 1, "n": 7}, {"lat": 1, "code": "D"},
+                    {"lat": 1, "code": "DEUX"}, {"lat": 1, "code": "de"}):
+            with pytest.raises(ValidationError):
+                model(**bad)
+
+    def test_draft_four_exclusive_bounds_are_read_as_exclusive(self):
+        model = model_from_schema(_args({"p": {"type": "integer", "minimum": 0, "exclusiveMinimum": True}}, required=["p"]))
+        assert model(p=1).p == 1
+        with pytest.raises(ValidationError):
+            model(p=0)
+
+    def test_constraints_hold_inside_arrays_maps_and_unions(self):
+        model = model_from_schema(_args({
+            "statements": {"type": "array", "minItems": 1, "maxItems": 2, "items": {"type": "string", "maxLength": 5}},
+            "signatures": {"anyOf": [{"type": "object", "maxProperties": 2,
+                                      "additionalProperties": {"type": "string", "pattern": "^0x[0-9a-f]+$"}},
+                                     {"type": "null"}], "default": None},
+            "potentials": {"type": "object", "additionalProperties": {"type": ["number", "null"]}},
+        }, required=["statements"]))
+        assert model(statements=["ok"], signatures={"a": "0xab"}, potentials={"n1": 1.5, "n2": None}).potentials["n1"] == 1.5
+        for bad in ({"statements": []}, {"statements": ["a", "b", "c"]}, {"statements": ["too long"]},
+                    {"statements": ["ok"], "signatures": {"a": "nope"}},
+                    {"statements": ["ok"], "signatures": {"a": "0x1", "b": "0x2", "c": "0x3"}},
+                    {"statements": ["ok"], "potentials": {"n1": "far"}}):
+            with pytest.raises(ValidationError):
+                model(**bad)
+        shown = model.model_json_schema()["properties"]
+        assert shown["statements"]["items"]["maxLength"] == 5
+        assert shown["signatures"]["anyOf"][0]["maxProperties"] == 2
+        assert shown["signatures"]["anyOf"][0]["additionalProperties"]["pattern"] == "^0x[0-9a-f]+$"
+
+    def test_a_constraint_pydantic_cannot_apply_is_shown_and_never_breaks_the_build(self):
+        model = model_from_schema(_args({
+            "mixed": {"type": ["string", "integer"], "minimum": 3},
+            "odd": {"type": "string", "pattern": "(?<name"},
+        }))
+        shown = model.model_json_schema()["properties"]
+        assert shown["mixed"]["minimum"] == 3 and shown["odd"]["pattern"] == "(?<name"
+        assert model(mixed="a", odd="anything").odd == "anything"
+
+    def test_a_fractional_step_is_shown_and_not_enforced(self):
+        """A floating-point remainder must not refuse 0.3 for not being a multiple of 0.1."""
+        model = model_from_schema(_args({"f": {"type": "number", "multipleOf": 0.1},
+                                         "n": {"type": "integer", "multipleOf": 5}}))
+        shown = model.model_json_schema()["properties"]
+        assert shown["f"]["multipleOf"] == 0.1
+        assert model(f=0.3, n=10).f == 0.3
+        with pytest.raises(ValidationError):
+            model(n=7)
+
+    def test_a_long_enum_of_mixed_types_is_reported_since_it_cannot_be_checked_unseen(self):
+        mixed = {"enum": [f"v{i}" for i in range(70)] + [1, 2]}
+        assert unsupported_keywords(_args({"p": mixed})) == ["p:enum[72>64]"]
+        assert "description" not in model_from_schema(_args({"p": mixed})).model_json_schema()["properties"]["p"]
+
+    def test_an_object_that_may_also_be_null_is_still_an_object(self):
+        assert unsupported_keywords({"type": ["object", "null"], "properties": {"a": {"type": "string"}}}) == []
+        assert unsupported_keywords({"type": ["string", "null"]}) == [".:type=string|null"]
+
+    def test_const_is_the_one_value(self):
+        model = model_from_schema(_args({"contract": {"const": "aicom.diagnosis/1"}}, required=["contract"]))
+        assert model.model_json_schema()["properties"]["contract"]["const"] == "aicom.diagnosis/1"
+        assert model(contract="aicom.diagnosis/1").contract == "aicom.diagnosis/1"
+        with pytest.raises(ValidationError):
+            model(contract="aicom.diagnosis/2")
+
+    def test_unique_items_are_shown_and_checked(self):
+        model = model_from_schema(_args({"parameters": {"type": "array", "uniqueItems": True, "items": {"type": "string"}}}))
+        assert model.model_json_schema()["properties"]["parameters"]["uniqueItems"] is True
+        assert model(parameters=["ph", "00010"]).parameters == ["ph", "00010"]
+        with pytest.raises(ValidationError, match="items must be unique"):
+            model(parameters=["ph", "ph"])
+
+    def test_one_of_these_groups_of_arguments_is_shown_and_checked(self):
+        schema = _args({"watchbox_id": {"type": "string"}, "owner_token": {"type": "string"},
+                        "west": {"type": "number"}, "east": {"type": "number"}},
+                       anyOf=[{"required": ["watchbox_id", "owner_token"]}, {"required": ["west", "east"]},
+                              {"required": ["bbox"]}])
+        assert unsupported_keywords(schema) == []
+        model = model_from_schema(schema)
+        # `bbox` is not a declared property: a typed model cannot send it, so that group is neither shown nor counted.
+        assert model.model_json_schema()["anyOf"] == [{"required": ["watchbox_id", "owner_token"]}, {"required": ["west", "east"]}]
+        assert model(west=1.0, east=2.0).east == 2.0
+        assert model(watchbox_id="w", owner_token="t", west=1.0).west == 1.0
+        for bad in ({}, {"watchbox_id": "w"}, {"west": 1.0}):
+            with pytest.raises(ValidationError, match="give one of these sets of arguments: watchbox_id and owner_token; or west and east"):
+                model(**bad)
+
+    def test_exactly_one_group_when_the_schema_says_one_of(self):
+        model = model_from_schema(_args({"a": {"type": "string"}, "b": {"type": "string"}},
+                                        oneOf=[{"required": ["a"]}, {"required": ["b"]}]))
+        assert model(a="x").a == "x"
+        with pytest.raises(ValidationError, match="exactly one"):
+            model(a="x", b="y")
+
+    def test_a_default_counts_as_given_because_it_is_sent(self):
+        """The model-building adapters send the model's values without the nulls, defaults included."""
+        model = model_from_schema(_args({"city": {"type": "string", "default": "Berlin"}, "device_id": {"type": "string"}},
+                                        anyOf=[{"required": ["city"]}, {"required": ["device_id"]}]))
+        assert model().city == "Berlin"
+
+    def test_a_group_keyword_of_another_shape_on_an_object_is_reported(self):
+        odd = _args({"a": {"type": "string"}}, anyOf=[{"properties": {"a": {"const": "x"}}}])
+        assert unsupported_keywords(odd) == [".:anyOf"]
+        unreachable = _args({"a": {"type": "string"}}, anyOf=[{"required": ["b"]}])
+        assert unsupported_keywords(unreachable) == [".:anyOf"]
+
+    def test_a_nested_object_keeps_its_fields_when_it_names_groups(self):
+        schema = _args({"where": {"type": "object", "properties": {"city": {"type": "string"}, "id": {"type": "string"}},
+                                  "anyOf": [{"required": ["city"]}, {"required": ["id"]}]}}, required=["where"])
+        model = model_from_schema(schema)
+        assert model(where={"city": "Oslo"}).where.city == "Oslo"
+        with pytest.raises(ValidationError):
+            model(where={})
+
+    def test_reading_the_catalogue_announces_no_gap(self, caplog):
+        """The manifest is read whole, also the entries an intent leaves out, and whether anything is
+        lost depends on the adapter. The gap is recorded on the capability for the adapter to report."""
+        manifest = {"tools": [
+            {"capability_id": "store.put@v1", "product_id": "store", "name": "put", "description": "Store bytes.",
+             "price_per_call_usd": 0.0, "input_schema": {"type": "string", "format": "binary"}},
+            {"capability_id": "flights.get@v1", "product_id": "flights", "name": "get", "description": "A flight.",
+             "price_per_call_usd": 0.0, "input_schema": _args({"ident": {"type": "string", "example": "UAL1"}})},
+        ]}
+        transport = httpx.MockTransport(lambda request: httpx.Response(200, json=manifest))
+        with httpx.Client(transport=transport) as http, caplog.at_level("DEBUG", logger="aimarket_bridges"):
+            caps = {c.capability_id: c for c in fetch_catalog("https://hub.example", client=http)}
+        assert caps["store.put@v1"].schema_gaps == (".:type=string",) and caps["flights.get@v1"].schema_gaps == ()
+        assert "not modelled" not in caplog.text and not [r for r in caplog.records if r.levelname == "WARNING"]
+

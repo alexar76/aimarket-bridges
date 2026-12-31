@@ -309,10 +309,11 @@ class TestRawSchemaPassthrough:
     def test_a_schemaless_capability_still_answers_dot_args(self):
         """Why `properties` is normalised rather than passed through as absent.
 
-        `BaseTool.args` indexes `args_schema["properties"]` directly, so a tool holding
-        `{"type": "object"}` raises KeyError there — measured on langchain itself below. `.args`
-        is what langchain's prompt renderers call, so one schemaless capability in the
-        catalogue would take down any agent that renders its tool list.
+        In older langchain-core `BaseTool.args` indexes `args_schema["properties"]` directly, so a
+        tool holding `{"type": "object"}` raises KeyError there; 1.9.8 answers `{}`. `.args` is what
+        langchain's prompt renderers call, so on an older version one schemaless capability in the
+        catalogue would take down any agent that renders its tool list. Below, langchain itself: either
+        answer is fine, the bridge must not depend on which one is installed.
         """
         tool = tool_for_capability(_capability(input_schema={}), _hub())
         assert tool.args == {}
@@ -323,8 +324,10 @@ class TestRawSchemaPassthrough:
             args_schema={"type": "object"}, infer_schema=False,
             response_format="content_and_artifact",
         )
-        with pytest.raises(KeyError):
-            _ = plain.args
+        try:
+            assert plain.args == {}
+        except KeyError as missing:
+            assert missing.args == ("properties",)
 
     @pytest.mark.parametrize("record", TOOLS, ids=[t["capability_id"] for t in TOOLS])
     def test_every_live_capability_becomes_a_usable_tool(self, record):

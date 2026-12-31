@@ -401,6 +401,7 @@ plainly rather than discovering them later.
 - **`input_schema`** becomes a pydantic model at tool-build time. `schema.py` reports anything
   it cannot model (`unsupported_keywords`) rather than dropping it silently, because a tool
   advertising an interface it does not honour fails far from the cause.
+  Since 0.2.3 the model carries the schema's value constraints (ranges, lengths, patterns, also inside arrays, maps and unions), `const`, unique items, enums too long to show and "one of these groups of arguments", and checks them before the call; annotations such as `example` and `format` are passed on to the model and never reported. What is still lost is recorded on the capability (`schema_gaps`) and logged once by the adapter that builds a tool from it, not for every entry of the catalogue.
 - **`description`** reaches your model's prompt. Nothing sanitises it, and nothing can, in
   general: it is prose whose purpose is to persuade a model to call the tool. Treat a hub's
   catalogue with the same care as any other prompt content you did not write.

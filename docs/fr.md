@@ -418,6 +418,7 @@ franchement que les découvrir plus tard.
   `schema.py` signale tout ce qu'il ne peut pas modéliser (`unsupported_keywords`) plutôt que de
   l'abandonner en silence, parce qu'un outil qui annonce une interface qu'il n'honore pas échoue
   loin de la cause.
+  Depuis la 0.2.3, le modèle porte les contraintes de valeur du schéma (bornes, longueurs, motifs, y compris dans les tableaux, les dictionnaires et les unions), `const`, l'unicité des éléments, les énumérations trop longues pour être affichées et « l'un de ces groupes d'arguments », et les vérifie avant l'appel ; les annotations comme `example` et `format` sont transmises au modèle et ne sont jamais signalées. Ce qui reste perdu est noté dans `schema_gaps` de la capacité et journalisé une fois par l'adaptateur qui construit l'outil, pas à la lecture du catalogue.
 - **`description`** arrive dans le prompt de votre modèle. Rien ne l'assainit, et rien ne peut le
   faire dans le cas général : c'est de la prose dont le but est de persuader un modèle d'appeler
   l'outil. Traitez le catalogue d'un hub avec le même soin que tout autre contenu de prompt que
